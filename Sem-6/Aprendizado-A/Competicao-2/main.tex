@@ -1,0 +1,107 @@
+\documentclass{article}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{float}
+
+\usepackage[T1]{fontenc}
+\usepackage[provide=*]{babel}
+\usepackage{amsmath, amssymb, amsthm}
+
+\usepackage{geometry}
+\usepackage{hyperref}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{indentfirst}
+
+\title{Trabalho Prático}
+\author{Eduardo Santos Birchal - 2024023970 \\ \texttt{edubirchal@gmail.com}}
+
+\begin{document}
+
+\maketitle
+
+\section{Introdução}
+
+Neste trabalho, o objetivo é prever a quantidade diária vendida de cinco produtos em 3 lojas de 6 países. A base de treino contém 230.130 registros entre 2010 e 2016, formando 90 séries temporais. A base de teste reúne 98.550 registros entre 2017 e 2019, avaliados em dois períodos: o primeiro ano compõe o placar público, enquanto 2018 e 2019 formam o placar privado. 
+
+A avaliação utiliza o MAPE, métrica em que todas as séries têm o mesmo peso relativo. Por isso, errar em produtos com poucas vendas diárias pesa tanto quanto errar em séries de alto volume, o que exige atenção especial às séries pequenas ou com falhas no histórico. 
+
+O único dado externo empregado foi o PIB per capita anual dos seis países. A abordagem final combina um tratamento estrutural dos valores ausentes, atributos de calendário e feriados nacionais, incorporação do PIB per capita de cada país e um ensemble entre regressão multiplicativa e modelos baseados em árvores.
+
+\section{Análise Exploratória}
+
+Nos dados de treino, a relação entre os tipos de loja permanece praticamente constante ao longo do tempo. Considerando os produtos com histórico completo, a loja econômica vende em média cerca de 2,03 vezes o volume da loja de desconto, e a loja premium cerca de 2,40 vezes, com variação anual de menos que 0,11\%. Já a evolução anual das vendas varia bastante entre os países: tomando 2010 como base 100, Quênia e Singapura crescem até 158 e 127 em 2016, enquanto Noruega, Canadá e Itália diminuem após 2013 e fecham o período em 85, 94 e 90.
+
+O treino apresenta 8.871 valores ausentes, concentrados quase totalmente no Produto A do Canadá e do Quênia. Nas lojas de desconto desses dois países, o Produto A não possui nenhum registro em todos os 2.557 dias do treino. Nas outras lojas desse mesmo produto, o menor valor observado no Canadá é sempre 200 e no Quênia é sempre 5, o que mostra que as ausências não são aleatórias, mas decorrem de um corte mínimo abaixo do qual as vendas deixam de ser registradas.
+
+Além das diferenças entre países e lojas, as séries exibem ciclos semanais, sazonalidade anual distinta por produto e oscilações em feriados nacionais, na Páscoa e no fim de ano. A Figura~\ref{fig:eda_essencial} reúne a estabilidade das razões entre lojas, a trajetória anual por país e o mapeamento dos registros ausentes.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=1.12\textwidth]{plots/fig01_eda_essencial.png}
+\caption{Razões anuais entre lojas, índice de vendas por país ($2010 = 100$), distribuição dos $8.871$ valores ausentes e corte mínimo observado no Canadá ($200$) e no Quênia ($5$).}
+\label{fig:eda_essencial}
+\end{figure}
+
+\section{Metodologia}
+
+Como a previsão abrange três anos futuros, uma divisão aleatória dos dados vazaria informação temporal e esconderia erros de longo prazo. Adotou-se uma validação temporal expansiva que espelha a estrutura do teste em dois blocos principais: treino de 2010 a 2012 para prever 2013 a 2015, e treino de 2010 a 2013 para prever 2014 a 2016, além de um recorte auxiliar para 2016. Em cada bloco, o MAPE foi medido separadamente no primeiro ano e nos dois anos seguintes para evitar decisões que favoreçam apenas o placar público. Como ilustra a Figura~\ref{fig:validacao_diagnostico}, uma referência sazonal simples sofre forte degradação nos anos seguintes devido às mudanças de tendência entre países.
+
+Os valores ausentes foram imputados dentro de cada janela de treino em duas etapas, usando primeiro a razão mediana entre as lojas do mesmo país, dia e produto e, nos dias sem nenhuma loja observada, um fator multiplicativo estimado nos países sem falhas. Para alinhar o treinamento ao MAPE e equilibrar séries de volumes muito distintos, todos os modelos passaram a prever o logaritmo das vendas.
+
+Para todo o período de 2010 a 2019, foram construídos atributos determinísticos de calendário, incluindo dia da semana, mês, harmônicos anuais e semanais de Fourier, janela de fim de ano, distância até a Páscoa e feriados nacionais obtidos com a biblioteca holidays. Como dado externo público, empregou-se a série anual de PIB per capita em dólares correntes do Banco Mundial, indicador NY.GDP.PCAP.CD, permitindo acompanhar a trajetória econômica de cada país até 2019.
+
+Foram comparados modelos de referência iniciais, regressão multiplicativa com regularização Ridge sob quatro formas de tendência e três algoritmos de árvores: LightGBM, XGBoost e CatBoost. Como árvores de decisão não extrapolam valores econômicos acima ou abaixo do intervalo de treino, estimou-se previamente o efeito anual do PIB per capita por país para que as árvores modelassem apenas os resíduos sazonais e de calendário. Por fim, as previsões das diferentes famílias foram combinadas em um ensemble com pesos otimizados de forma cruzada entre os dois blocos de validação, com arredondamento inteiro na saída final.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=1\textwidth]{plots/fig03_validacao_diagnostico.png}
+\caption{MAPE do modelo sazonal simples por país e produto entre o primeiro ano e os dois anos seguintes na validação expansiva.}
+\label{fig:validacao_diagnostico}
+\end{figure}
+
+\section{Resultados}
+
+Nos testes com séries completas ocultadas no treino, a imputação estrutural obteve MAPE de 4,82\% na simulação de ausência total e de 5,24\% sob corte parcial de 40\%. No modelo LightGBM com atributos básicos, treinar sobre o logaritmo das vendas em vez da escala original reduziu o MAPE global na validação de 17,18\% para 11,71\%, diminuindo o erro nas séries menores do Canadá e do Quênia de 61,94\% para 10,02\%.
+
+A Tabela~\ref{tab:resultados_modelos} e a Figura~\ref{fig:comparacao_modelos} comparam as famílias avaliadas na média dos dois blocos de três anos. Sem dados econômicos, extrapolar tendências lineares ou amortecidas elevou o erro nos dois últimos anos para 22,42\% e 17,55\%, enquanto manter o nível do último ano do treino levou a regressão Ridge a 11,24\%. A entrada do PIB per capita baixou o MAPE dos modelos em árvores para a faixa de 8,50\% a 8,87\% e levou a regressão multiplicativa Ridge a 5,53\%, reduzindo o erro dos dois anos finais de 13,82\% para 5,63\%.
+
+Na combinação das famílias por validação cruzada entre os blocos, os pesos selecionados foram 0,9541 para a regressão multiplicativa com PIB per capita e 0,0459 para o XGBoost, alcançando 5,52\% de MAPE global. O arredondamento das previsões para valores inteiros reduziu o erro em ambos os horizontes e fechou a validação em 5,46\%, com 5,23\% no primeiro ano e 5,58\% nos dois anos seguintes. Na base de teste, as previsões para as duas séries sem histórico no treino respeitaram os limites de registro observados, com mediana de 95 unidades no Canadá e de 3 unidades no Quênia.
+
+\begin{table}[ht]
+\centering
+\caption{MAPE médio na validação temporal expansiva de três anos.}
+\label{tab:resultados_modelos}
+\begin{tabular}{lrrr}
+\hline
+Modelo & Ano $+1$ & Anos $+2/+3$ & Global \\
+\hline
+Baseline 1 Seasonal Naive & 11,10\% & 16,45\% & 14,66\% \\
+Ridge tendência linear & 8,11\% & 22,42\% & 17,64\% \\
+Ridge com Holt amortecido & 7,10\% & 17,55\% & 14,07\% \\
+Ridge âncora no último ano & 6,11\% & 13,82\% & 11,24\% \\
+XGBoost híbrido com PIB & 6,55\% & 10,04\% & 8,87\% \\
+LightGBM híbrido com PIB & 6,69\% & 9,47\% & 8,54\% \\
+CatBoost híbrido com PIB & 6,54\% & 9,49\% & 8,50\% \\
+Ridge multiplicativo com PIB & 5,32\% & 5,63\% & 5,53\% \\
+\hline
+Ensemble com arredondamento & 5,23\% & 5,58\% & 5,46\% \\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=1\textwidth]{plots/fig04_comparacao_modelos.png}
+\caption{MAPE por família de modelos na média dos blocos de três anos.}
+\label{fig:comparacao_modelos}
+\end{figure}
+
+\section{Conclusão}
+
+A combinação entre modelagem em escala logarítmica, imputação pelas razões entre lojas e uso do PIB per capita resolveu os dois principais gargalos do problema: a reconstrução de séries sem histórico ou cortadas abaixo de um limite mínimo e a extrapolação em horizontes de até três anos. Como a estrutura entre países, lojas, produtos e calendário é essencialmente multiplicativa, a regressão Ridge sobre o logaritmo superou os modelos baseados em árvores ao capturar diretamente essas interações e a relação com o PIB de cada país.
+
+Guiar as decisões pela validação temporal de três anos, dando peso maior aos dois últimos anos de cada bloco, evitou ajustes voltados apenas para o primeiro ano que prejudicariam o placar privado. Como limitação, o desempenho de longo prazo depende do conhecimento do PIB per capita anual dos países, podendo ser estendido em trabalhos futuros com regularização específica por série ou inclusão de outros indicadores econômicos.
+
+\end{document}
